@@ -2,11 +2,16 @@ import torch
 
 
 class LinearNoiseScheduler:
-    """Minimal DDPM linear variance schedule with CFG reverse sampling."""
+    """Scaled-linear latent diffusion schedule with CFG reverse sampling."""
 
-    def __init__(self, num_timesteps: int = 1000, beta_start: float = 1e-4, beta_end: float = 0.02):
+    def __init__(
+        self,
+        num_timesteps: int = 1000,
+        beta_start: float = 0.00085,
+        beta_end: float = 0.012,
+    ):
         self.num_timesteps = num_timesteps
-        self.betas = torch.linspace(beta_start, beta_end, num_timesteps)
+        self.betas = torch.linspace(beta_start**0.5, beta_end**0.5, num_timesteps) ** 2
         self.alphas = 1.0 - self.betas
         self.alpha_cumprod = torch.cumprod(self.alphas, dim=0)
 

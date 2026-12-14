@@ -6,7 +6,7 @@ import time
 
 import torch
 import torch.nn.functional as F
-from datasets import load_dataset
+from datasets import concatenate_datasets, load_dataset
 from diffusers import AutoencoderKL
 from torch.utils.data import DataLoader, TensorDataset
 from torchvision import transforms
@@ -53,19 +53,23 @@ def extract_caption(row: dict) -> str:
 
 
 @torch.no_grad()
-def build_or_load_cache(dataset_name: str, cache_path: str, device: str):
+def build_or_load_cache(dataset_name: str, image_size: int, cache_path: str, device: str):
     if os.path.exists(cache_path):
         print(f"Loading pre-computed cache from {cache_path}...")
         data = torch.load(cache_path, map_location="cpu", weights_only=True)
         return data["latents"], data["text_embeds"]
 
-    print(f"Building latent + CLIP cache for '{dataset_name}' (runs once)...")
+    print(f"Building {image_size}x{image_size} latent + CLIP cache for '{dataset_name}' (runs once)...")
     os.makedirs(os.path.dirname(cache_path), exist_ok=True)
     cfg = DATASET_CONFIGS[dataset_name]
-    raw_ds = load_dataset(cfg["hf_id"], split="train")
+
+    # Load and merge all available splits (e.g., train + validation + test)
+    ds_dict = load_dataset(cfg["hf_id"])
+    raw_ds = concatenate_datasets(list(ds_dict.values()))
+    print(f"Loaded splits {list(ds_dict.keys())} -> {len(raw_ds)} total samples")
 
     transform = transforms.Compose([
-        transforms.Resize((128, 128)),
+        transforms.Resize((image_size, image_size)),
         transforms.ToTensor(),
         transforms.Normalize([0.5, 0.5, 0.5], [0.5, 0.5, 0.5]),
     ])
@@ -111,7 +115,7 @@ def build_or_load_cache(dataset_name: str, cache_path: str, device: str):
     if device == "cuda":
         torch.cuda.empty_cache()
 
-    print(f"Saved cache ({latents_tensor.shape[0]} samples) to {cache_path}")
+    print(f"Saved cache ({latents_tensor.shape[0]} samples, latent={tuple(latents_tensor.shape[1:])}) to {cache_path}")
     return latents_tensor, embeds_tensor
 
 
@@ -122,7 +126,7 @@ def update_ema(ema_model: torch.nn.Module, model: torch.nn.Module, decay: float)
 
 
 @torch.no_grad()
-def save_samples(ema_model, scheduler, prompts, out_path, device, cfg_scale=5.0):
+def save_samples(ema_model, scheduler, prompts, out_path, device, image_size=128, cfg_scale=3.5):
     dtype = torch.float16 if device == "cuda" else torch.float32
     vae = AutoencoderKL.from_pretrained("stabilityai/sd-vae-ft-mse", torch_dtype=dtype).to(device).eval()
     tokenizer = CLIPTokenizer.from_pretrained("openai/clip-vit-base-patch32")
@@ -135,9 +139,10 @@ def save_samples(ema_model, scheduler, prompts, out_path, device, cfg_scale=5.0)
     ).input_ids.to(device)
     context = text_encoder(tokens).last_hidden_state.float()
 
+    latent_size = image_size // 8
     latents = scheduler.sample_cfg(
         ema_model,
-        shape=(len(prompts), 4, 16, 16),
+        shape=(len(prompts), 4, latent_size, latent_size),
         text_context=context,
         guidance_scale=cfg_scale,
         device=device,
@@ -165,9 +170,13 @@ def train(args):
 
     out_dir = os.path.join(args.output_dir, args.dataset)
     os.makedirs(out_dir, exist_ok=True)
-    cache_path = args.cache_path or os.path.join(args.output_dir, "cache", f"{args.dataset}.pt")
+    cache_path = args.cache_path or os.path.join(
+        args.output_dir, "cache", f"{args.dataset}_{args.image_size}.pt"
+    )
 
-    latents_all, embeds_all = build_or_load_cache(args.dataset, cache_path, device)
+    latents_all, embeds_all = build_or_load_cache(
+        args.dataset, args.image_size, cache_path, device
+    )
     loader = DataLoader(
         TensorDataset(latents_all, embeds_all),
         batch_size=args.batch_size or cfg["batch_size"],
@@ -217,7 +226,6 @@ def train(args):
             latents = latents.to(device, dtype=torch.float32)
             text_context = text_context.to(device, dtype=torch.float32)
 
-            # Random horizontal flip in latent space (cheap augmentation)
             if random.random() < 0.5:
                 latents = torch.flip(latents, dims=[-1])
 
@@ -256,6 +264,7 @@ def train(args):
             "global_step": global_step,
             "best_loss": min(best_loss, avg_loss),
             "base_channels": args.base_channels,
+            "image_size": args.image_size,
             "model": model.state_dict(),
             "ema_model": ema_model.state_dict(),
             "optimizer": optimizer.state_dict(),
@@ -276,6 +285,7 @@ def train(args):
                 cfg["sample_prompts"],
                 os.path.join(out_dir, f"samples_epoch_{epoch:03d}.png"),
                 device,
+                image_size=args.image_size,
             )
 
         if time_up:
@@ -286,6 +296,7 @@ def train(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset", choices=["pokemon", "flowers"], required=True)
+    parser.add_argument("--image-size", type=int, choices=[128, 256], default=128)
     parser.add_argument("--epochs", type=int, default=None)
     parser.add_argument("--batch-size", type=int, default=None)
     parser.add_argument("--base-channels", type=int, default=96)

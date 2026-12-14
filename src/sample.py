@@ -23,9 +23,9 @@ def encode_text(prompts: list[str], tokenizer, text_encoder, device: str) -> tor
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--checkpoint", required=True, help="e.g. runs/pokemon/best.pt")
+    parser.add_argument("--checkpoint", required=True, help="e.g. runs/flowers/best.pt")
     parser.add_argument("--prompt", required=True)
-    parser.add_argument("--cfg-scale", type=float, default=5.0)
+    parser.add_argument("--cfg-scale", type=float, default=3.5)
     parser.add_argument("--num-images", type=int, default=4)
     parser.add_argument("--out", default="generated.png")
     args = parser.parse_args()
@@ -47,12 +47,13 @@ def main():
         "openai/clip-vit-base-patch32", torch_dtype=dtype
     ).to(device).eval()
 
+    latent_size = ckpt.get("image_size", 128) // 8
     scheduler = LinearNoiseScheduler(num_timesteps=1000)
     context = encode_text([args.prompt] * args.num_images, tokenizer, text_encoder, device)
 
     latents = scheduler.sample_cfg(
         model,
-        shape=(args.num_images, 4, 16, 16),
+        shape=(args.num_images, 4, latent_size, latent_size),
         text_context=context,
         guidance_scale=args.cfg_scale,
         device=device,
