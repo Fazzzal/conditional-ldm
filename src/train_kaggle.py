@@ -226,8 +226,6 @@ def train(args):
             latents = latents.to(device, dtype=torch.float32)
             text_context = text_context.to(device, dtype=torch.float32)
 
-            if random.random() < 0.5:
-                latents = torch.flip(latents, dims=[-1])
 
             text_context = MiniConditionalUNet.apply_conditioning_dropout(text_context, drop_prob=0.1)
             noise = torch.randn_like(latents)

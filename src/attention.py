@@ -40,9 +40,10 @@ class CrossAttentionBlock(nn.Module):
 
     def forward(self, x: torch.Tensor, context: torch.Tensor) -> torch.Tensor:
         b, c, h, w = x.shape
+        x_flat = x.view(b, c, h * w).transpose(1, 2)  # (B, H*W, C)
         q = self.norm(x).view(b, c, h * w).transpose(1, 2)  # (B, H*W, C)
-        kv = self.context_proj(context)                     # (B, SeqLen, C)
+        kv = self.context_proj(context)  # (B, SeqLen, C)
         attn_out, _ = self.attn(query=q, key=kv, value=kv, need_weights=False)
-        tokens = q + attn_out
+        tokens = x_flat + attn_out
         tokens = tokens + self.ffn(tokens)
-        return x + tokens.transpose(1, 2).view(b, c, h, w)
+        return tokens.transpose(1, 2).view(b, c, h, w)
