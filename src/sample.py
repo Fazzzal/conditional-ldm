@@ -44,8 +44,8 @@ def main():
     vae = AutoencoderKL.from_pretrained("stabilityai/sd-vae-ft-mse", torch_dtype=dtype).to(device).eval()
     tokenizer = CLIPTokenizer.from_pretrained("openai/clip-vit-base-patch32")
     text_encoder = CLIPTextModel.from_pretrained(
-        "openai/clip-vit-base-patch32", torch_dtype=dtype
-    ).to(device).eval()
+        "openai/clip-vit-base-patch32", torch_dtype=dtype , use_safetensors=True
+).to(device).eval()
 
     latent_size = ckpt.get("image_size", 128) // 8
     scheduler = LinearNoiseScheduler(num_timesteps=1000)
